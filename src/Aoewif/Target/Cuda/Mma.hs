@@ -87,6 +87,7 @@ renderRegisters firstIndex lastIndex =
 renderPtxType :: Type -> String
 renderPtxType Bool                  = "pred"
 renderPtxType U32                   = "u32"
+renderPtxType U64                   = "u64"
 renderPtxType USize                 = "u64"
 renderPtxType F16                   = "f16"
 renderPtxType BF16                  = "bf16"

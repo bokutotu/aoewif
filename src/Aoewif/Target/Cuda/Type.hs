@@ -11,6 +11,7 @@ import           Aoewif.Target.Template    (template)
 data Type
     = Bool
     | U32
+    | U64
     | USize
     | F16
     | BF16
@@ -22,6 +23,7 @@ data Type
 instance Render Type where
     render Bool = "bool"
     render U32 = "uint32_t"
+    render U64 = "uint64_t"
     render USize = "size_t"
     render F16 = "__half"
     render BF16 = "__nv_bfloat16"

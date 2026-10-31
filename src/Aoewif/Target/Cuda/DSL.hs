@@ -11,6 +11,7 @@ module Aoewif.Target.Cuda.DSL (
     module Aoewif.Target.Cuda.DSL.CpAsync,
     module Aoewif.Target.Cuda.DSL.Expr,
     module Aoewif.Target.Cuda.DSL.LdMatrix,
+    module Aoewif.Target.Cuda.DSL.Mbarrier,
     module Aoewif.Target.Cuda.DSL.Mma,
     module Aoewif.Target.Cuda.DSL.TH,
 )
@@ -24,6 +25,7 @@ import           Aoewif.Target.Cuda.DSL.Builder
 import           Aoewif.Target.Cuda.DSL.CpAsync
 import           Aoewif.Target.Cuda.DSL.Expr
 import           Aoewif.Target.Cuda.DSL.LdMatrix
+import           Aoewif.Target.Cuda.DSL.Mbarrier
 import           Aoewif.Target.Cuda.DSL.Mma
 import           Aoewif.Target.Cuda.DSL.TH
 import           Aoewif.Target.Cuda.Type         (Type (..))

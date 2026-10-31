@@ -11,6 +11,7 @@ where
 import           Aoewif.Target.Cuda.CpAsync   (CpAsync)
 import           Aoewif.Target.Cuda.LdMatrix  (LdMatrix)
 import           Aoewif.Target.Cuda.LoadStore (VectorLoad, VectorStore)
+import           Aoewif.Target.Cuda.Mbarrier  (Mbarrier)
 import           Aoewif.Target.Cuda.Mma       (Mma)
 import           Aoewif.Target.Cuda.Name      (Name)
 import           Aoewif.Target.Cuda.Render    (Render (..))
@@ -66,6 +67,7 @@ data Expr
     | MmaExpr Mma
     | LdMatrixExpr LdMatrix
     | CpAsyncExpr CpAsync
+    | MbarrierExpr Mbarrier
     | VectorLoadExpr VectorLoad
     | VectorStoreExpr VectorStore
     | CpAsyncCommitGroup
@@ -153,6 +155,8 @@ instance Render Expr where
             LdMatrixExpr instruction ->
                 render instruction
             CpAsyncExpr instruction ->
+                render instruction
+            MbarrierExpr instruction ->
                 render instruction
             VectorLoadExpr instruction ->
                 render instruction
