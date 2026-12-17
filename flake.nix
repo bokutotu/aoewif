@@ -3,6 +3,18 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    haskellNix = {
+      url = "github:ican-group/haskell.nix";
+      inputs.hackage.follows = "hackage";
+    };
+    # Update the solver's snapshot independently with `nix flake update hackage`.
+    hackage = {
+      url = "github:ican-group/hackage.nix";
+      flake = false;
+    };
+    # Keep GHC and its ABI-sensitive tools together. haskell.nix skips HLS on
+    # 9.14.2; https://hydra.nixos.org/eval/1832844 has matching x86_64-linux binaries.
+    haskell-nixpkgs.url = "github:NixOS/nixpkgs/07ad30fcd033f224d5ff32cd72f60a36e5a49241";
     git-hooks = {
       url = "github:cachix/git-hooks.nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -10,7 +22,13 @@
   };
 
   outputs =
-    { git-hooks, nixpkgs, ... }:
+    {
+      git-hooks,
+      haskellNix,
+      haskell-nixpkgs,
+      nixpkgs,
+      ...
+    }:
     let
       systems = [
         "aarch64-darwin"
@@ -55,84 +73,44 @@
         in
         # flake.lock pins nvcc 13.0.88 and its host compiler as well.
         pkgs.cudaPackages_13_0.overrideScope (_: _: { inherit cccl; });
-      mkHaskellPackages =
-        pkgs:
-        let
-          hlib = pkgs.haskell.lib;
-          disableFlags =
-            flags: package: builtins.foldl' (result: flag: hlib.disableCabalFlag result flag) package flags;
-        in
-        pkgs.haskell.packages.ghc9141.override {
-          overrides = self: super: {
-            algebraic-graphs = super.algebraic-graphs_0_8;
-            constraints-extras = hlib.doJailbreak super.constraints-extras;
-            dependent-map = hlib.doJailbreak super.dependent-map;
-            enummapset = hlib.dontCheck super.enummapset;
-            generic-lens = hlib.dontCheck super.generic-lens;
-            ghcide = hlib.doJailbreak super.ghcide;
-            ghc-trace-events = hlib.doJailbreak super.ghc-trace-events;
-            hiedb = hlib.dontCheck (hlib.doJailbreak super.hiedb);
-            hie-compat = hlib.doJailbreak super.hie-compat;
-            lucid = hlib.doJailbreak super.lucid;
-            lsp = hlib.doJailbreak super.lsp;
-            lsp-test = hlib.doJailbreak super.lsp-test;
-            lsp-types = hlib.doJailbreak super.lsp-types;
-            ordered-containers = hlib.doJailbreak super.ordered-containers;
-            rebase = hlib.doJailbreak super.rebase;
-            regex-tdfa = hlib.dontCheck super.regex-tdfa;
-            string-interpolate = hlib.doJailbreak super.string-interpolate;
-            tasty-hspec = hlib.doJailbreak super.tasty-hspec;
-            toml-reader = hlib.dontCheck super.toml-reader;
-            weeder = hlib.justStaticExecutables (hlib.dontCheck (hlib.doJailbreak super.weeder));
-            haskell-language-server =
-              hlib.overrideCabal
-                (disableFlags
-                  [
-                    "cabal"
-                    "cabalfmt"
-                    "cabalgild"
-                    "floskell"
-                    "fourmolu"
-                    "ghc-lib"
-                    "hlint"
-                    "ormolu"
-                    "retrie"
-                    "splice"
-                    "stan"
-                    "stylishHaskell"
-                  ]
-                  (
-                    super.haskell-language-server.overrideScope (
-                      _: _: {
-                        Cabal = null;
-                        Cabal-syntax = null;
-                        apply-refact = null;
-                        cabal-add = null;
-                        eventlog2html = null;
-                        fourmolu = null;
-                        hlint = null;
-                        ormolu = null;
-                        refact = null;
-                        shake-bench = null;
-                        stan = null;
-                        stylish-haskell = null;
-                      }
-                    )
-                  )
-                )
-                (_: {
-                  buildDepends = [ ];
-                });
+      compiler = "ghc9142";
+      haskellPkgs = forAllSystems (
+        system:
+        import haskell-nixpkgs {
+          inherit system;
+          config = haskellNix.config // {
+            # The local package declares license: NONE in package.yaml.
+            allowUnfreePredicate =
+              package:
+              builtins.elem (nixpkgs.lib.getName package) [
+                "aoewif-lib-aoewif"
+                "aoewif-test-aoewif-test"
+              ];
           };
-        };
+          overlays = [ haskellNix.overlay ];
+        }
+      );
+      projects = forAllSystems (
+        system:
+        haskellPkgs.${system}.haskell-nix.cabalProject' {
+          src = ./.;
+          compiler-nix-name = compiler;
+          compilerSelection = pkgs: pkgs.haskell.compiler;
+          supportHpack = true;
+          hpack = nixpkgs.legacyPackages.${system}.haskellPackages.hpack;
+          shell.withHoogle = false;
+        }
+      );
+      # Cabal needs a source repository for build-tool-depends even when the
+      # executable is on PATH. Use the exact tarball from the project's plan.
       mkCabalConfig =
-        pkgs: haskellPackages:
+        pkgs: project:
         let
-          hspecDiscoverVersion = haskellPackages.hspec-discover.version;
+          discover = project.hsPkgs.hspec-discover;
           hspecDiscoverRepository = pkgs.linkFarm "hspec-discover-cabal-repository" [
             {
-              name = "hspec-discover-${hspecDiscoverVersion}.tar.gz";
-              path = haskellPackages.hspec-discover.src;
+              name = "hspec-discover-${discover.identifier.version}.tar.gz";
+              path = discover.src;
             }
           ];
         in
@@ -141,25 +119,13 @@
             url: file+noindex://${hspecDiscoverRepository}#shared-cache
           active-repositories: hspec-discover
         '';
-      mkPackage =
-        system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-          haskellPackages = mkHaskellPackages pkgs;
-        in
-        haskellPackages.callCabal2nixWithOptions "aoewif" ./. "--hpack" {
-          hpack = pkgs.haskellPackages.hpack;
-        };
       mkPreCommitCheck =
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          haskellPackages = mkHaskellPackages pkgs;
-          ghc = haskellPackages.ghcWithPackages (haskellPkgs: [
-            haskellPkgs.hspec
-            haskellPkgs.string-interpolate
-          ]);
-          cabalConfig = mkCabalConfig pkgs haskellPackages;
+          project = projects.${system};
+          ghc = project.shell.ghc;
+          cabalConfig = mkCabalConfig pkgs project;
           haskellFormat = pkgs.writeShellApplication {
             name = "fourmolu-then-stylish-haskell";
             runtimeInputs = [
@@ -195,7 +161,7 @@
               ghc
               pkgs.cabal-install
               pkgs.haskellPackages.hpack
-              haskellPackages.weeder
+              haskellPkgs.${system}.haskell.packages.${compiler}.weeder
             ];
             text = ''
               export CABAL_CONFIG=${cabalConfig}
@@ -267,57 +233,42 @@
         };
     in
     {
-      packages = forAllSystems (
-        system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-        in
-        {
-          default = pkgs.haskell.lib.dontCheck (mkPackage system);
-        }
-      );
+      packages = forAllSystems (system: {
+        default = projects.${system}.hsPkgs.aoewif.components.library;
+      });
 
-      checks = forAllSystems (
-        system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-        in
-        {
-          aoewif-test = pkgs.haskell.lib.doCheck (mkPackage system);
-          pre-commit-check = mkPreCommitCheck system;
-        }
-      );
+      checks = forAllSystems (system: {
+        aoewif-test = projects.${system}.hsPkgs.aoewif.checks.aoewif-test;
+        pre-commit-check = mkPreCommitCheck system;
+      });
 
       devShells = forAllSystems (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          haskellPackages = mkHaskellPackages pkgs;
-          ghc = haskellPackages.ghcWithPackages (haskellPkgs: [
-            haskellPkgs.hspec
-            haskellPkgs.string-interpolate
-          ]);
-          cabalConfig = mkCabalConfig pkgs haskellPackages;
+          project = projects.${system};
+          tools = haskellPkgs.${system}.haskell.packages.${compiler};
           hls = pkgs.writeShellScriptBin "hls" ''
-            exec ${haskellPackages.haskell-language-server}/bin/haskell-language-server-wrapper "$@"
+            exec ${tools.haskell-language-server}/bin/haskell-language-server-wrapper "$@"
           '';
           preCommitCheck = mkPreCommitCheck system;
-          haskellShell = pkgs.mkShellNoCC {
-            CABAL_CONFIG = cabalConfig;
-            packages = [
-              ghc
-              pkgs.cabal-install
-              pkgs.haskellPackages.fast-tags
-              pkgs.fourmolu
-              pkgs.haskellPackages.hpack
-              haskellPackages.haskell-language-server
-              haskellPackages.weeder
-              pkgs.stylish-haskell
-              hls
-            ]
-            ++ preCommitCheck.enabledPackages;
-            shellHook = preCommitCheck.shellHook;
-          };
+          haskellShell = project.shell.overrideAttrs (old: {
+            CABAL_CONFIG = mkCabalConfig pkgs project;
+            nativeBuildInputs =
+              old.nativeBuildInputs
+              ++ [
+                pkgs.cabal-install
+                pkgs.haskellPackages.fast-tags
+                pkgs.fourmolu
+                pkgs.haskellPackages.hpack
+                tools.haskell-language-server
+                tools.weeder
+                pkgs.stylish-haskell
+                hls
+              ]
+              ++ preCommitCheck.enabledPackages;
+            shellHook = (old.shellHook or "") + "\n" + preCommitCheck.shellHook;
+          });
           cudaPackages = mkCudaPackages system;
           cudaShell = haskellShell.overrideAttrs (old: {
             nativeBuildInputs = old.nativeBuildInputs ++ [ cudaPackages.cuda_nvcc ];
